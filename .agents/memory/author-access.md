@@ -13,3 +13,9 @@ Manter retirados a página e os links de cadastro público do blog; preservar o 
 **Why:** O usuário escolheu manter apenas o login depois de configurar o acesso do autor.
 
 **How to apply:** Não reintroduzir cadastro na interface ao atualizar os componentes de autenticação. Isso não significa que o cadastro foi desativado no provedor; a autorização exclusiva do autor continua sendo uma regra do servidor.
+
+O usuário testou e confirmou que os controles de edição e exclusão atendem ao pedido na prévia.
+
+**Why:** confirmação explícita do usuário após testar o fluxo.
+
+**How to apply:** Preserve essa experiência ao alterar as ferramentas do autor; não exponha ações de escrita a visitantes.
