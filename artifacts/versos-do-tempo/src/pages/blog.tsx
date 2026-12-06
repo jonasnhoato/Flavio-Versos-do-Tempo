@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Reorder, useDragControls } from 'framer-motion';
-import { CalendarDays, Plus, Search, X } from 'lucide-react';
+import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, Download, Plus, Search, X } from 'lucide-react';
 import { useLocation, useSearch } from 'wouter';
 import { useAuth } from '@clerk/react';
 import { getListPoemsQueryKey, useListPoems, type Poem } from '@workspace/api-client-react';
@@ -13,6 +13,71 @@ import { Notice, PoemSkeleton, pillBtn } from '@/components/states';
 import { usePoemActions } from '@/hooks/use-poem-actions';
 import { useMeta } from '@/hooks/use-meta';
 import { buildArchive, dateKey, errMsg, norm, MONTHS } from '@/lib/poems';
+
+const PAGE_SIZE = 15;
+
+function downloadBackupTxt(poems: Poem[]) {
+  const lines = [
+    'FLAVIO NHOATO — VERSOS DO TEMPO',
+    `Backup completo (${poems.length} textos) — ${new Date().toLocaleDateString('pt-BR')}`,
+    '='.repeat(64),
+    '',
+  ];
+  for (const p of poems) {
+    lines.push(p.title.toUpperCase());
+    lines.push(`Data: ${dateKey(p.createdAt)}`);
+    lines.push('-'.repeat(40));
+    lines.push(p.content);
+    lines.push('');
+    lines.push('='.repeat(64));
+    lines.push('');
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `versos-do-tempo-backup-${new Date().toISOString().slice(0, 10)}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function openPrintableBook(poems: Poem[]) {
+  const win = window.open('', '_blank');
+  if (!win) return;
+  const esc = (s: string) =>
+    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const toc = poems
+    .map((p, i) => `<li><span>${String(i + 1).padStart(2, '0')}. ${esc(p.title)}</span><span>${dateKey(p.createdAt)}</span></li>`)
+    .join('');
+  const chapters = poems
+    .map(
+      (p) => `
+      <article class="chapter">
+        <h2>${esc(p.title)}</h2>
+        <div class="meta">${dateKey(p.createdAt)}</div>
+        <div class="body">${esc(p.content).replaceAll('\n', '<br/>')}</div>
+      </article>`,
+    )
+    .join('');
+  win.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/>
+    <title>Flavio Nhoato — Versos do Tempo</title>
+    <style>
+      body{font-family:Georgia,serif;color:#1f1a14;max-width:680px;margin:40px auto;padding:0 24px;line-height:1.8;}
+      .cover{text-align:center;padding:120px 0 140px;page-break-after:always;}
+      .cover h1{font-size:40px;margin:0 0 12px;} .cover p{color:#665c4e;font-size:16px;}
+      .toc{page-break-after:always;} .toc h2{font-size:22px;border-bottom:1px solid #ccc;padding-bottom:8px;}
+      .toc ul{list-style:none;padding:0;} .toc li{display:flex;justify-content:space-between;padding:4px 0;font-size:13px;border-bottom:1px dotted #ddd;}
+      .chapter{page-break-after:always;padding-top:20px;} .chapter h2{font-size:26px;margin:0 0 6px;}
+      .meta{font-size:12px;color:#776c5d;margin-bottom:24px;} .body{font-size:15px;}
+      @media print{button{display:none!important;}}
+    </style></head><body>
+    <button onclick="window.print()" style="position:fixed;top:16px;right:16px;padding:10px 16px;background:#2a2319;color:#fff;border:0;border-radius:6px;cursor:pointer;">Salvar / Imprimir PDF</button>
+    <section class="cover"><h1>Versos do Tempo</h1><p>Flavio Nhoato</p><p>${poems.length} textos reunidos</p></section>
+    <section class="toc"><h2>Índice</h2><ul>${toc}</ul></section>
+    ${chapters}
+  </body></html>`);
+  win.document.close();
+}
 
 type RowProps = { poem: Poem; index: number; total: number; busy: boolean; onMove: (i: number, d: -1 | 1) => void; onCommit: () => void; onEdit: (p: Poem) => void; onDelete: (p: Poem) => void };
 
@@ -39,6 +104,7 @@ export default function Blog() {
   const orderRef = useRef<Poem[]>([]);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<ArchiveSel>({});
+  const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Poem | null>(null);
   const [toDelete, setToDelete] = useState<Poem | null>(null);
@@ -69,6 +135,19 @@ export default function Blog() {
       return true;
     });
   }, [order, q, sel]);
+
+  // Reset to page 1 when search or date filter changes
+  useEffect(() => {
+    setPage(1);
+  }, [q, sel]);
+
+  const totalPages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedShown = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return shown.slice(start, start + PAGE_SIZE);
+  }, [shown, safePage]);
+
   const tree = useMemo(() => buildArchive(info.data?.archive ?? []), [info.data]);
   const canDrag = canEdit && !filtering && order.length > 1;
 
@@ -88,13 +167,18 @@ export default function Blog() {
   const openEdit = (p: Poem) => { setEditing(p); setFormErr(''); setFormOpen(true); };
   const submit = (data: { title: string; content: string }) => {
     setFormErr('');
-    const opts = { onSuccess: () => { setFormOpen(false); if (!editing) { setQ(''); setSel({}); } }, onError: (e: unknown) => setFormErr(errMsg(e)) };
+    const opts = { onSuccess: () => { setFormOpen(false); if (!editing) { setQ(''); setSel({}); setPage(1); } }, onError: (e: unknown) => setFormErr(errMsg(e)) };
     if (editing) act.update.mutate({ id: editing.id, data }, opts); else act.create.mutate({ data }, opts);
   };
   const confirmDel = () => {
     if (!toDelete) return;
     setDelErr('');
     act.remove.mutate({ id: toDelete.id }, { onSuccess: () => setToDelete(null), onError: (e) => setDelErr(errMsg(e)) });
+  };
+
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage);
+    document.getElementById('poemas')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -114,7 +198,11 @@ export default function Blog() {
             <div className="ed-feed-heading">
               <div className="ed-feed-overline ed-mono">Um acervo para percorrer</div>
               <h2 id="ed-feed-title">As ideias</h2>
-              <p className="ed-feed-count">{list.isLoading ? 'Abrindo o caderno…' : `${shown.length} ${shown.length === 1 ? 'texto' : 'textos'} nesta seleção`}</p>
+              <p className="ed-feed-count">
+                {list.isLoading
+                  ? 'Abrindo o caderno…'
+                  : `${shown.length} ${shown.length === 1 ? 'texto' : 'textos'} nesta seleção${!canDrag && totalPages > 1 ? ` · página ${safePage} de ${totalPages}` : ''}`}
+              </p>
             </div>
             <div className="ed-search-wrap">
               <Search className="ed-search-icon" size={16} aria-hidden="true" />
@@ -125,27 +213,78 @@ export default function Blog() {
           </div>
           {isSignedIn && info.data && !canEdit && <p className="ed-tip" data-testid="text-readonly">Esta conta não tem autorização de autor. A leitura e o compartilhamento continuam disponíveis.</p>}
           {info.isError && <p role="alert" className="ed-tip text-destructive">Não foi possível verificar o acesso às ferramentas. <button type="button" className="underline" onClick={() => info.refetch()}>Tentar novamente</button></p>}
-          {canEdit && <div className="ed-author-tools"><button type="button" className="ed-add-nav" onClick={openNew} data-testid="button-add"><Plus size={15}/>Adicionar texto</button><span className="ed-author-badge"><span aria-hidden="true"/>Modo do autor</span></div>}
+          {canEdit && (
+            <div className="ed-author-tools flex-wrap gap-2">
+              <button type="button" className="ed-add-nav" onClick={openNew} data-testid="button-add"><Plus size={15}/>Adicionar texto</button>
+              <button type="button" className="ed-reader-pill" onClick={() => downloadBackupTxt(order)} disabled={!order.length} title="Baixar backup completo em texto"><Download size={13}/>Backup (.txt)</button>
+              <button type="button" className="ed-reader-pill" onClick={() => openPrintableBook(order)} disabled={!order.length} title="Gerar livro formatado para imprimir ou salvar em PDF"><BookOpen size={13}/>Livro (PDF)</button>
+              <span className="ed-author-badge"><span aria-hidden="true"/>Modo do autor</span>
+            </div>
+          )}
           {canDrag && <p className="ed-tip">Para mudar a ordem, segure a alça e arraste, ou use as setas.</p>}
           {filtering && <div className="ed-filter-note"><span>{sel.year ? `Arquivo: ${[sel.day, sel.month && MONTHS[Number(sel.month) - 1], sel.year].filter(Boolean).join(' · ')}` : 'Busca ativa'}</span><button type="button" className="ed-small-action" onClick={() => { setQ(''); setSel({}); }} data-testid="button-clear-filters">Limpar busca e datas <X size={12}/></button></div>}
           {canEdit && filtering && order.length > 1 && <p className="ed-tip">A ordem só pode ser mudada sem busca ou filtro de data.</p>}
           {reorderErr && <p role="alert" className="mb-4 text-destructive text-sm" data-testid="text-reorder-error">{reorderErr}</p>}
 
-        {list.isLoading ? <PoemSkeleton /> : list.isError ? (
-          <Notice role="alert" title="Não foi possível abrir os textos" action={<button type="button" className={`${pillBtn} bg-primary text-primary-foreground`} onClick={() => list.refetch()} data-testid="button-retry">Tentar de novo</button>}>{errMsg(list.error)}</Notice>
-        ) : order.length === 0 ? (
-          <Notice title="O caderno ainda está em branco" action={canEdit ? <button type="button" onClick={openNew} className={`${pillBtn} bg-primary text-primary-foreground`}><Plus size={22} />Adicionar o primeiro texto</button> : undefined}>Quando houver textos, eles aparecerão aqui.</Notice>
-        ) : shown.length === 0 ? (
-          <Notice title="Nenhum texto encontrado" action={<button type="button" className={`${pillBtn} border border-input`} onClick={() => { setQ(''); setSel({}); }} data-testid="button-clear-filters">Limpar busca e datas</button>}>Tente outra palavra ou outra data.</Notice>
-        ) : canDrag ? (
-          <Reorder.Group axis="y" values={order} onReorder={live} className="p-0 m-0" aria-label="Poemas reordenáveis">
-            {order.map((p, i) => <Row key={p.id} poem={p} index={i} total={order.length} busy={act.reorder.isPending} onMove={move} onCommit={commit} onEdit={openEdit} onDelete={(x) => { setDelErr(''); setToDelete(x); }} />)}
-          </Reorder.Group>
-        ) : (
-          <div>
-            {shown.map((p, index) => <PoemCard key={p.id} index={index} poem={p} canEdit={canEdit} onEdit={() => openEdit(p)} onDelete={() => { setDelErr(''); setToDelete(p); }} />)}
-          </div>
-        )}
+          {list.isLoading ? <PoemSkeleton /> : list.isError ? (
+            <Notice role="alert" title="Não foi possível abrir os textos" action={<button type="button" className={`${pillBtn} bg-primary text-primary-foreground`} onClick={() => list.refetch()} data-testid="button-retry">Tentar de novo</button>}>{errMsg(list.error)}</Notice>
+          ) : order.length === 0 ? (
+            <Notice title="O caderno ainda está em branco" action={canEdit ? <button type="button" onClick={openNew} className={`${pillBtn} bg-primary text-primary-foreground`}><Plus size={22} />Adicionar o primeiro texto</button> : undefined}>Quando houver textos, eles aparecerão aqui.</Notice>
+          ) : shown.length === 0 ? (
+            <Notice title="Nenhum texto encontrado" action={<button type="button" className={`${pillBtn} border border-input`} onClick={() => { setQ(''); setSel({}); }} data-testid="button-clear-filters">Limpar busca e datas</button>}>Tente outra palavra ou outra data.</Notice>
+          ) : canDrag ? (
+            <Reorder.Group axis="y" values={order} onReorder={live} className="p-0 m-0" aria-label="Poemas reordenáveis">
+              {order.map((p, i) => <Row key={p.id} poem={p} index={i} total={order.length} busy={act.reorder.isPending} onMove={move} onCommit={commit} onEdit={openEdit} onDelete={(x) => { setDelErr(''); setToDelete(x); }} />)}
+            </Reorder.Group>
+          ) : (
+            <>
+              <div>
+                {pagedShown.map((p, i) => (
+                  <PoemCard
+                    key={p.id}
+                    index={(safePage - 1) * PAGE_SIZE + i}
+                    poem={p}
+                    canEdit={canEdit}
+                    onEdit={() => openEdit(p)}
+                    onDelete={() => { setDelErr(''); setToDelete(p); }}
+                  />
+                ))}
+              </div>
+              {totalPages > 1 && (
+                <nav className="ed-pagination" aria-label="Paginação dos textos">
+                  <button
+                    type="button"
+                    className="ed-page-btn"
+                    disabled={safePage <= 1}
+                    onClick={() => goToPage(safePage - 1)}
+                  >
+                    <ChevronLeft size={14} /> Anterior
+                  </button>
+                  <div className="ed-page-numbers">
+                    {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        className={`ed-page-btn ed-mono ${num === safePage ? 'is-current' : ''}`}
+                        aria-current={num === safePage ? 'page' : undefined}
+                        onClick={() => goToPage(num)}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="ed-page-btn"
+                    disabled={safePage >= totalPages}
+                    onClick={() => goToPage(safePage + 1)}
+                  >
+                    Próxima <ChevronRight size={14} />
+                  </button>
+                </nav>
+              )}
+            </>
+          )}
         </section>
       </div>
       <PoemFormDialog open={canEdit && formOpen} onOpenChange={setFormOpen} poem={editing} pending={act.create.isPending || act.update.isPending} error={formErr} onSubmit={submit} />
