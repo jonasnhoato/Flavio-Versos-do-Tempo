@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Router, type IRouter, type RequestHandler } from "express";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, poemsTable, poemViewsTable, type PoemRecord } from "@workspace/db";
@@ -12,6 +13,125 @@ import {
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
+
+const AUDIO_CACHE_MAX = 40;
+const audioCache = new Map<string, Buffer>();
+const audioInFlight = new Map<string, Promise<Buffer>>();
+
+function splitTtsChunks(title: string, content: string, maxLen = 180): string[] {
+  const chunks: string[] = [];
+  const t = title.trim();
+  if (t) chunks.push(t.endsWith(".") || t.endsWith("!") || t.endsWith("?") ? t : `${t}.`);
+  const paragraphs = content.replace(/\r\n/g, "\n").split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  for (const para of paragraphs) {
+    if (para.length <= maxLen) {
+      chunks.push(para);
+      continue;
+    }
+    const sentences = para.match(/[^.!?;:…]+[.!?;:…]*\s*/g) ?? [para];
+    let buf = "";
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (buf && buf.length + 1 + s.length <= maxLen) {
+        buf += ` ${s}`;
+      } else {
+        if (buf) chunks.push(buf);
+        if (s.length <= maxLen) {
+          buf = s;
+        } else {
+          const words = s.split(/\s+/);
+          let wBuf = "";
+          for (const w of words) {
+            if (wBuf && wBuf.length + 1 + w.length > maxLen) {
+              chunks.push(wBuf);
+              wBuf = w;
+            } else {
+              wBuf = wBuf ? `${wBuf} ${w}` : w;
+            }
+          }
+          buf = wBuf;
+        }
+      }
+    }
+    if (buf) chunks.push(buf);
+  }
+  return chunks.slice(0, 120);
+}
+
+function stripId3v2(buf: Buffer): Buffer {
+  if (buf.length >= 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    const size =
+      ((buf[6] & 0x7f) << 21) |
+      ((buf[7] & 0x7f) << 14) |
+      ((buf[8] & 0x7f) << 7) |
+      (buf[9] & 0x7f);
+    return buf.subarray(Math.min(buf.length, 10 + size));
+  }
+  return buf;
+}
+
+async function fetchTtsChunk(text: string): Promise<Buffer> {
+  const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=pt-BR&client=tw-ob&q=${encodeURIComponent(text)}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        Referer: "https://translate.google.com/",
+      },
+    });
+    if (resp.ok) {
+      const ab = await resp.arrayBuffer();
+      if (ab.byteLength > 0) return stripId3v2(Buffer.from(ab));
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("Falha ao sintetizar trecho de áudio.");
+}
+
+async function buildPoemAudioMp3(title: string, content: string): Promise<Buffer> {
+  const chunks = splitTtsChunks(title, content);
+  if (!chunks.length) throw new Error("Texto vazio.");
+  const results = new Array<Buffer>(chunks.length);
+  let nextIdx = 0;
+  const worker = async () => {
+    while (true) {
+      const i = nextIdx++;
+      if (i >= chunks.length) break;
+      results[i] = await fetchTtsChunk(chunks[i]);
+    }
+  };
+  const concurrency = Math.min(3, chunks.length);
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return Buffer.concat(results);
+}
+
+async function getCachedPoemAudio(poem: PoemRecord): Promise<Buffer> {
+  const hash = crypto.createHash("sha256").update(`${poem.title}\n${poem.content}`).digest("hex").slice(0, 16);
+  const key = `${poem.id}:${hash}`;
+  const hit = audioCache.get(key);
+  if (hit) {
+    audioCache.delete(key);
+    audioCache.set(key, hit);
+    return hit;
+  }
+  const pending = audioInFlight.get(key);
+  if (pending) return pending;
+  const task = buildPoemAudioMp3(poem.title, poem.content)
+    .then((buf) => {
+      audioCache.set(key, buf);
+      if (audioCache.size > AUDIO_CACHE_MAX) {
+        const oldest = audioCache.keys().next().value;
+        if (oldest) audioCache.delete(oldest);
+      }
+      return buf;
+    })
+    .finally(() => {
+      audioInFlight.delete(key);
+    });
+  audioInFlight.set(key, task);
+  return task;
+}
 const serialized = (poem: PoemRecord) => ({ ...poem, createdAt: poem.createdAt.toISOString() });
 const ordered = () => db.select().from(poemsTable).orderBy(asc(poemsTable.position), asc(poemsTable.id));
 const requireEditor: RequestHandler = async (req, res, next) => {
@@ -102,6 +222,42 @@ router.put("/poems/reorder", requireEditor, async (req, res): Promise<void> => {
   });
   if (!result) { res.status(409).json({ error: "A lista mudou. Atualize a página e tente novamente." }); return; }
   res.json(ReorderPoemsResponse.parse(result.map(serialized)));
+});
+router.get("/poems/:id/audio", async (req, res): Promise<void> => {
+  const params = GetPoemParams.safeParse(req.params);
+  if (!params.success) { res.status(400).json({ error: "Identificador inválido." }); return; }
+  const [poem] = await db.select().from(poemsTable).where(eq(poemsTable.id, params.data.id));
+  if (!poem) { res.status(404).json({ error: "Poema não encontrado." }); return; }
+  try {
+    const mp3 = await getCachedPoemAudio(poem);
+    const total = mp3.length;
+    res.set("Content-Type", "audio/mpeg");
+    res.set("Accept-Ranges", "bytes");
+    res.set("Cache-Control", "public, max-age=86400");
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+        if (start >= total || start > end) {
+          res.status(416).set("Content-Range", `bytes */${total}`).end();
+          return;
+        }
+        const slice = mp3.subarray(start, end + 1);
+        res.status(206);
+        res.set("Content-Range", `bytes ${start}-${end}/${total}`);
+        res.set("Content-Length", String(slice.length));
+        res.end(slice);
+        return;
+      }
+    }
+    res.set("Content-Length", String(total));
+    res.end(mp3);
+  } catch (err) {
+    req.log.error({ err }, "Não foi possível gerar o áudio do poema.");
+    res.status(502).json({ error: "Não foi possível gerar o áudio agora. Tente novamente." });
+  }
 });
 router.get("/poems/:id", async (req, res): Promise<void> => {
   const params = GetPoemParams.safeParse(req.params);
