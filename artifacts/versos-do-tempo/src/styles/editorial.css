@@ -355,25 +355,47 @@
 
 
 /* === Modo Sépia (papel de livro — opção de modo claro) === */
+html[data-theme="sepia"] {
+  --background: 42 52% 90%;
+  --foreground: 32 25% 13%;
+  --card: 42 46% 86%;
+  --card-foreground: 32 25% 13%;
+  --muted: 42 36% 82%;
+  --muted-foreground: 34 20% 30%;
+  --border: 40 34% 72%;
+  --input: 40 34% 72%;
+  --primary: 82 65% 25%;
+  --primary-foreground: 44 50% 96%;
+}
 html[data-theme="sepia"] .ed {
   --ed-bg: #f4ecd8;
   --ed-surface: #ede2c8;
   --ed-surface-raised: #e5d7b7;
   --ed-line: #d2c19c;
-  --ed-ink: #2a2319;
-  --ed-muted: #5c4f3d;
-  --ed-soft: #7a6b56;
+  --ed-ink: #221c14;
+  --ed-muted: #524535;
+  --ed-soft: #6e5f4b;
   --ed-accent: #4c6b17;
   --ed-accent-ink: #f9f6ee;
 }
-html[data-theme="sepia"] .ed .ed-intro p {
-  color: #3c3224;
+html[data-theme="sepia"] .ed .ed-intro p,
+html[data-theme="sepia"] .ed .ed-poem-body,
+html[data-theme="sepia"] .ed .ed-excerpt,
+html[data-theme="sepia"] .ed p,
+html[data-theme="sepia"] .ed h1,
+html[data-theme="sepia"] .ed h2,
+html[data-theme="sepia"] .ed h3 {
+  color: var(--ed-ink);
+}
+html[data-theme="sepia"] .ed .ed-muted,
+html[data-theme="sepia"] .ed .text-muted-foreground {
+  color: var(--ed-muted) !important;
 }
 html[data-theme="sepia"] .ed .ed-nav .ed-add-nav:hover {
   background: #3d5712;
   color: #f9f6ee;
 }
-html[data-theme="sepia"] .ed-reader-modal {
+html[data-theme="sepia"] .ed.ed-reader-modal {
   background: var(--ed-surface);
   color: var(--ed-ink);
   border-color: var(--ed-line);
