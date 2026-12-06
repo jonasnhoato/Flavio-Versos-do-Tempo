@@ -105,6 +105,7 @@ export default function Blog() {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<ArchiveSel>({});
   const [page, setPage] = useState(1);
+  const [reorderMode, setReorderMode] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Poem | null>(null);
   const [toDelete, setToDelete] = useState<Poem | null>(null);
@@ -149,7 +150,7 @@ export default function Blog() {
   }, [shown, safePage]);
 
   const tree = useMemo(() => buildArchive(info.data?.archive ?? []), [info.data]);
-  const canDrag = canEdit && !filtering && order.length > 1;
+  const canDrag = canEdit && reorderMode && !filtering && order.length > 1;
 
   const commit = () => {
     setReorderErr('');
@@ -218,6 +219,16 @@ export default function Blog() {
               <button type="button" className="ed-add-nav" onClick={openNew} data-testid="button-add"><Plus size={15}/>Adicionar texto</button>
               <button type="button" className="ed-reader-pill" onClick={() => downloadBackupTxt(order)} disabled={!order.length} title="Baixar backup completo em texto"><Download size={13}/>Backup (.txt)</button>
               <button type="button" className="ed-reader-pill" onClick={() => openPrintableBook(order)} disabled={!order.length} title="Gerar livro formatado para imprimir ou salvar em PDF"><BookOpen size={13}/>Livro (PDF)</button>
+              {!filtering && order.length > 1 && (
+                <button
+                  type="button"
+                  className={`ed-reader-pill ${reorderMode ? 'is-active' : ''}`}
+                  onClick={() => setReorderMode((v) => !v)}
+                  title="Mostrar todos os textos para arrastar e reordenar"
+                >
+                  {reorderMode ? 'Sair da reordenação' : 'Reordenar textos'}
+                </button>
+              )}
               <span className="ed-author-badge"><span aria-hidden="true"/>Modo do autor</span>
             </div>
           )}
