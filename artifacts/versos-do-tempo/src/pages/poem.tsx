@@ -20,6 +20,60 @@ function readingMinutes(text: string): number {
   return Math.max(1, Math.ceil(words / 180));
 }
 
+function splitSpeechChunks(text: string, maxLen = 180): string[] {
+  const cleaned = text.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return [];
+  const paragraphs = cleaned.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const chunks: string[] = [];
+
+  for (const para of paragraphs) {
+    if (para.length <= maxLen) {
+      chunks.push(para);
+      continue;
+    }
+    const sentences = para.match(/[^.!?;:…]+[.!?;:…]*\s*/g) ?? [para];
+    let buf = '';
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (buf && buf.length + 1 + s.length <= maxLen) {
+        buf += ' ' + s;
+      } else {
+        if (buf) chunks.push(buf);
+        if (s.length <= maxLen) {
+          buf = s;
+        } else {
+          const words = s.split(/\s+/);
+          let wBuf = '';
+          for (const w of words) {
+            if (wBuf && wBuf.length + 1 + w.length > maxLen) {
+              chunks.push(wBuf);
+              wBuf = w;
+            } else {
+              wBuf = wBuf ? `${wBuf} ${w}` : w;
+            }
+          }
+          buf = wBuf;
+        }
+      }
+    }
+    if (buf) chunks.push(buf);
+  }
+  return chunks;
+}
+
+function pickPtBrVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  return (
+    voices.find((v) => v.lang.toLowerCase() === 'pt-br') ??
+    voices.find((v) => v.lang.toLowerCase().startsWith('pt-br')) ??
+    voices.find((v) => v.lang.toLowerCase().startsWith('pt')) ??
+    null
+  );
+}
+
 export default function PoemPage({ poemId }: { poemId: string }) {
   const id = Number(poemId);
   const valid = Number.isInteger(id) && id > 0;
@@ -31,7 +85,7 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const f = useFontSize();
   const { isSepia, toggle: toggleTheme } = useReadingTheme();
   const close = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    stopSpeech();
     setLoc(isSignedIn ? '/autor' : '/', { replace: true });
   };
   const act = usePoemActions();
@@ -48,6 +102,25 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const [progress, setProgress] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const speechSessionRef = useRef(0);
+  const speechTimerRef = useRef<number | null>(null);
+  const activeUtterRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  const stopSpeech = () => {
+    speechSessionRef.current += 1;
+    if (speechTimerRef.current != null) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    activeUtterRef.current = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending || synth.paused) {
+        synth.cancel();
+      }
+    }
+    setSpeaking(false);
+  };
 
   const { prevPoem, nextPoem } = useMemo(() => {
     if (!listQ.data || !valid) return { prevPoem: null, nextPoem: null };
@@ -63,15 +136,10 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   // Reset scroll, progress, and speech when changing poem
   useEffect(() => {
     setProgress(0);
-    setSpeaking(false);
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeech();
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeech();
     };
   }, [id]);
 
@@ -85,18 +153,55 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const toggleSpeech = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window) || !poem) return;
     if (speaking) {
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
+      stopSpeech();
       return;
     }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(`${poem.title}. ${poem.content}`);
-    utter.lang = 'pt-BR';
-    utter.rate = 0.96;
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
+    const chunks = [poem.title.trim(), ...splitSpeechChunks(poem.content)].filter(Boolean);
+    if (!chunks.length) return;
+
+    const synth = window.speechSynthesis;
+    const wasBusy = synth.speaking || synth.pending;
+    stopSpeech();
+    const session = speechSessionRef.current;
+    const voice = pickPtBrVoice();
     setSpeaking(true);
-    window.speechSynthesis.speak(utter);
+
+    const speakAt = (idx: number) => {
+      if (speechSessionRef.current !== session) return;
+      if (idx >= chunks.length) {
+        activeUtterRef.current = null;
+        setSpeaking(false);
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(chunks[idx]);
+      utter.lang = 'pt-BR';
+      if (voice) utter.voice = voice;
+      utter.rate = 0.96;
+      utter.onend = () => {
+        if (speechSessionRef.current !== session) return;
+        speechTimerRef.current = window.setTimeout(() => speakAt(idx + 1), 35);
+      };
+      utter.onerror = () => {
+        if (speechSessionRef.current !== session) return;
+        activeUtterRef.current = null;
+        setSpeaking(false);
+      };
+      activeUtterRef.current = utter;
+      try {
+        synth.resume();
+      } catch {
+        // ignore
+      }
+      synth.speak(utter);
+    };
+
+    // Call synchronously on fresh click (required by iOS/Android gesture policy);
+    // only wait briefly if we just cancelled an in-flight utterance.
+    if (wasBusy) {
+      speechTimerRef.current = window.setTimeout(() => speakAt(0), 60);
+    } else {
+      speakAt(0);
+    }
   };
 
   const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
