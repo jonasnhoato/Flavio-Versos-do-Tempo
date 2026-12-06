@@ -140,7 +140,7 @@
 }
 .ed .ed-poem-text {
   margin: 23px 0 0 44px; white-space: pre-wrap; overflow-wrap: anywhere;
-  color: #d9dcd5; font-family: 'Newsreader', Georgia, serif; font-size: 22px; line-height: 1.58;
+  color: var(--ed-poem-ink, #d9dcd5); font-family: 'Newsreader', Georgia, serif; font-size: 22px; line-height: 1.58;
 }
 .ed .ed-poem-actions { margin: 22px 0 0 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ed .ed-share-actions, .ed .ed-edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
@@ -373,12 +373,14 @@ html[data-theme="sepia"] .ed {
   --ed-surface-raised: #e5d7b7;
   --ed-line: #d2c19c;
   --ed-ink: #221c14;
+  --ed-poem-ink: #221c14;
   --ed-muted: #524535;
   --ed-soft: #6e5f4b;
   --ed-accent: #4c6b17;
   --ed-accent-ink: #f9f6ee;
 }
 html[data-theme="sepia"] .ed .ed-intro p,
+html[data-theme="sepia"] .ed .ed-poem-text,
 html[data-theme="sepia"] .ed .ed-poem-body,
 html[data-theme="sepia"] .ed .ed-excerpt,
 html[data-theme="sepia"] .ed p,
