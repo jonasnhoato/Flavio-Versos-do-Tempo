@@ -719,3 +719,94 @@ html[data-theme="sepia"] .ed.ed-reader-modal {
     height: 32px;
   }
 }
+
+/* === Mini Player de Áudio (narração MP3 completa) === */
+.ed .ed-mini-player {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--ed-surface-raised);
+  border: 1px solid var(--ed-line);
+}
+.ed .ed-mp-play {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--ed-accent);
+  color: var(--ed-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ed .ed-mp-play:disabled { opacity: 0.7; cursor: wait; }
+.ed .ed-mp-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ed .ed-mp-range {
+  width: 100%;
+  accent-color: var(--ed-accent);
+  cursor: pointer;
+  margin: 0;
+}
+.ed .ed-mp-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ed-muted);
+}
+.ed .ed-mp-status {
+  font-size: 12px;
+  color: var(--ed-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ed .ed-mp-err { color: #fb7185; }
+.ed .ed-mp-retry {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ed-accent);
+  text-decoration: underline;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ed .ed-mp-rate {
+  flex: 0 0 auto;
+  min-width: 42px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ed-line);
+  background: transparent;
+  color: var(--ed-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ed .ed-mp-rate:hover { color: var(--ed-accent); border-color: var(--ed-accent); }
+.ed .ed-mp-close {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ed-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ed .ed-mp-close:hover { color: var(--ed-ink); border-color: var(--ed-line); }
