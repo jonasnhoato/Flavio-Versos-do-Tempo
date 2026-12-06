@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
-import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Minus, Moon, Plus, Square, Sun, Volume2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Loader2,
+  Minus,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  Sun,
+  Volume2,
+  X,
+} from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useAuth } from '@clerk/react';
 import { getGetPoemQueryKey, getListPoemsQueryKey, useGetPoem, useListPoems } from '@workspace/api-client-react';
@@ -15,63 +29,18 @@ import { usePoemView } from '@/hooks/use-poem-view';
 import { useFontSize } from '@/hooks/use-font-size';
 import { useReadingTheme } from '@/hooks/use-reading-theme';
 
+const RATES = [1, 1.15, 1.25, 0.9] as const;
+
 function readingMinutes(text: string): number {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.ceil(words / 180));
 }
 
-function splitSpeechChunks(text: string, maxLen = 180): string[] {
-  const cleaned = text.replace(/\r\n/g, '\n').trim();
-  if (!cleaned) return [];
-  const paragraphs = cleaned.split(/\n+/).map((p) => p.trim()).filter(Boolean);
-  const chunks: string[] = [];
-
-  for (const para of paragraphs) {
-    if (para.length <= maxLen) {
-      chunks.push(para);
-      continue;
-    }
-    const sentences = para.match(/[^.!?;:…]+[.!?;:…]*\s*/g) ?? [para];
-    let buf = '';
-    for (const raw of sentences) {
-      const s = raw.trim();
-      if (!s) continue;
-      if (buf && buf.length + 1 + s.length <= maxLen) {
-        buf += ' ' + s;
-      } else {
-        if (buf) chunks.push(buf);
-        if (s.length <= maxLen) {
-          buf = s;
-        } else {
-          const words = s.split(/\s+/);
-          let wBuf = '';
-          for (const w of words) {
-            if (wBuf && wBuf.length + 1 + w.length > maxLen) {
-              chunks.push(wBuf);
-              wBuf = w;
-            } else {
-              wBuf = wBuf ? `${wBuf} ${w}` : w;
-            }
-          }
-          buf = wBuf;
-        }
-      }
-    }
-    if (buf) chunks.push(buf);
-  }
-  return chunks;
-}
-
-function pickPtBrVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  return (
-    voices.find((v) => v.lang.toLowerCase() === 'pt-br') ??
-    voices.find((v) => v.lang.toLowerCase().startsWith('pt-br')) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith('pt')) ??
-    null
-  );
+function fmtTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export default function PoemPage({ poemId }: { poemId: string }) {
@@ -84,10 +53,6 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const { isSignedIn } = useAuth();
   const f = useFontSize();
   const { isSepia, toggle: toggleTheme } = useReadingTheme();
-  const close = () => {
-    stopSpeech();
-    setLoc(isSignedIn ? '/autor' : '/', { replace: true });
-  };
   const act = usePoemActions();
   const poem = poemQ.data;
   const view = usePoemView(id, valid && !!poem);
@@ -100,26 +65,45 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const [del, setDel] = useState(false);
   const [err, setErr] = useState('');
   const [progress, setProgress] = useState(0);
-  const [speaking, setSpeaking] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const speechSessionRef = useRef(0);
-  const speechTimerRef = useRef<number | null>(null);
-  const activeUtterRef = useRef<SpeechSynthesisUtterance | null>(null);
 
-  const stopSpeech = () => {
-    speechSessionRef.current += 1;
-    if (speechTimerRef.current != null) {
-      window.clearTimeout(speechTimerRef.current);
-      speechTimerRef.current = null;
-    }
-    activeUtterRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const synth = window.speechSynthesis;
-      if (synth.speaking || synth.pending || synth.paused) {
-        synth.cancel();
+  // Mini Player state (real HTML5 <audio> backed by /api/poems/:id/audio)
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playerOpen, setPlayerOpen] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioErr, setAudioErr] = useState('');
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [rateIdx, setRateIdx] = useState(0);
+  const [audioSrc, setAudioSrc] = useState('');
+
+  const audioUrl = useMemo(() => {
+    if (!valid) return '';
+    const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+    return `${base}api/poems/${id}/audio`;
+  }, [id, valid]);
+
+  const stopAudio = () => {
+    const a = audioRef.current;
+    if (a) {
+      a.pause();
+      try {
+        a.currentTime = 0;
+      } catch {
+        // ignore
       }
     }
-    setSpeaking(false);
+    setAudioPlaying(false);
+    setAudioLoading(false);
+    setCurTime(0);
+  };
+
+  const close = () => {
+    stopAudio();
+    setPlayerOpen(false);
+    setAudioSrc('');
+    setLoc(isSignedIn ? '/autor' : '/', { replace: true });
   };
 
   const { prevPoem, nextPoem } = useMemo(() => {
@@ -133,15 +117,27 @@ export default function PoemPage({ poemId }: { poemId: string }) {
     };
   }, [listQ.data, id, valid]);
 
-  // Reset scroll, progress, and speech when changing poem
+  // Reset scroll, reading progress, and audio player when switching poem
   useEffect(() => {
     setProgress(0);
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-    stopSpeech();
+    stopAudio();
+    setPlayerOpen(false);
+    setAudioSrc('');
+    setDuration(0);
+    setAudioErr('');
     return () => {
-      stopSpeech();
+      const a = audioRef.current;
+      if (a) a.pause();
     };
   }, [id]);
+
+  // Keep playback rate synced with <audio>
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = RATES[rateIdx];
+    }
+  }, [rateIdx, audioSrc]);
 
   const handleScroll = () => {
     const el = bodyRef.current;
@@ -150,61 +146,65 @@ export default function PoemPage({ poemId }: { poemId: string }) {
     setProgress(max <= 0 ? 100 : Math.min(100, Math.round((el.scrollTop / max) * 100)));
   };
 
-  const toggleSpeech = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !poem) return;
-    if (speaking) {
-      stopSpeech();
+  const startOrToggleAudio = () => {
+    if (!poem || !audioUrl) return;
+    setAudioErr('');
+    if (!playerOpen) {
+      setPlayerOpen(true);
+    }
+    const a = audioRef.current;
+    if (!a) return;
+
+    if (audioSrc !== audioUrl) {
+      setAudioSrc(audioUrl);
+      setAudioLoading(true);
+      a.src = audioUrl;
+      a.playbackRate = RATES[rateIdx];
+      a.load();
+      a.play().catch(() => {
+        setAudioLoading(false);
+      });
       return;
     }
-    const chunks = [poem.title.trim(), ...splitSpeechChunks(poem.content)].filter(Boolean);
-    if (!chunks.length) return;
 
-    const synth = window.speechSynthesis;
-    const wasBusy = synth.speaking || synth.pending;
-    stopSpeech();
-    const session = speechSessionRef.current;
-    const voice = pickPtBrVoice();
-    setSpeaking(true);
-
-    const speakAt = (idx: number) => {
-      if (speechSessionRef.current !== session) return;
-      if (idx >= chunks.length) {
-        activeUtterRef.current = null;
-        setSpeaking(false);
-        return;
-      }
-      const utter = new SpeechSynthesisUtterance(chunks[idx]);
-      utter.lang = 'pt-BR';
-      if (voice) utter.voice = voice;
-      utter.rate = 0.96;
-      utter.onend = () => {
-        if (speechSessionRef.current !== session) return;
-        speechTimerRef.current = window.setTimeout(() => speakAt(idx + 1), 35);
-      };
-      utter.onerror = () => {
-        if (speechSessionRef.current !== session) return;
-        activeUtterRef.current = null;
-        setSpeaking(false);
-      };
-      activeUtterRef.current = utter;
-      try {
-        synth.resume();
-      } catch {
-        // ignore
-      }
-      synth.speak(utter);
-    };
-
-    // Call synchronously on fresh click (required by iOS/Android gesture policy);
-    // only wait briefly if we just cancelled an in-flight utterance.
-    if (wasBusy) {
-      speechTimerRef.current = window.setTimeout(() => speakAt(0), 60);
+    if (a.paused) {
+      setAudioLoading(a.readyState < 2);
+      a.playbackRate = RATES[rateIdx];
+      a.play().catch(() => {
+        setAudioLoading(false);
+        setAudioErr('Toque em reproduzir para iniciar o áudio.');
+      });
     } else {
-      speakAt(0);
+      a.pause();
     }
   };
 
-  const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const retryAudio = () => {
+    const a = audioRef.current;
+    if (!a || !audioUrl) return;
+    setAudioErr('');
+    setAudioLoading(true);
+    const busted = `${audioUrl}?t=${Date.now()}`;
+    setAudioSrc(busted);
+    a.src = busted;
+    a.playbackRate = RATES[rateIdx];
+    a.load();
+    a.play().catch(() => {
+      setAudioLoading(false);
+    });
+  };
+
+  const seekAudio = (val: number) => {
+    const a = audioRef.current;
+    if (!a || !Number.isFinite(val)) return;
+    a.currentTime = val;
+    setCurTime(val);
+  };
+
+  const cycleRate = () => {
+    setRateIdx((i) => (i + 1) % RATES.length);
+  };
+
   const mins = poem ? readingMinutes(poem.content) : null;
 
   return (
@@ -227,14 +227,21 @@ export default function PoemPage({ poemId }: { poemId: string }) {
               )}
             </div>
             <div className="ed-reader-controls">
-              {canSpeak && poem && (
+              {poem && (
                 <button
                   type="button"
-                  onClick={toggleSpeech}
-                  className={`ed-reader-pill ${speaking ? 'is-active' : ''}`}
-                  aria-label={speaking ? 'Parar leitura em voz alta' : 'Ouvir texto'}
+                  onClick={startOrToggleAudio}
+                  className={`ed-reader-pill ${playerOpen && (audioPlaying || audioLoading) ? 'is-active' : ''}`}
+                  aria-label={audioPlaying ? 'Pausar áudio do texto' : 'Ouvir texto'}
+                  data-testid="button-listen-poem"
                 >
-                  {speaking ? <><Square size={11} /> Parar</> : <><Volume2 size={13} /> Ouvir</>}
+                  {audioLoading ? (
+                    <><Loader2 size={13} className="animate-spin" /> Carregando</>
+                  ) : audioPlaying ? (
+                    <><Pause size={12} /> Pausar</>
+                  ) : (
+                    <><Volume2 size={13} /> Ouvir</>
+                  )}
                 </button>
               )}
               <button
@@ -251,6 +258,83 @@ export default function PoemPage({ poemId }: { poemId: string }) {
               <Dialog.Close className="ed-icon-button" aria-label="Fechar leitura" data-testid="button-close-reader"><X size={20}/></Dialog.Close>
             </div>
           </div>
+
+          <audio
+            ref={audioRef}
+            preload="none"
+            onLoadStart={() => setAudioLoading(true)}
+            onCanPlay={() => setAudioLoading(false)}
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d)) setDuration(d);
+            }}
+            onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+            onPlay={() => { setAudioPlaying(true); setAudioLoading(false); setAudioErr(''); }}
+            onPause={() => setAudioPlaying(false)}
+            onEnded={() => { setAudioPlaying(false); setCurTime(0); }}
+            onError={() => {
+              setAudioLoading(false);
+              setAudioPlaying(false);
+              if (audioSrc) setAudioErr('Não foi possível carregar o áudio deste texto.');
+            }}
+          />
+
+          {playerOpen && poem && (
+            <div className="ed-mini-player" role="region" aria-label="Reprodutor de áudio do texto" data-testid="mini-audio-player">
+              <button
+                type="button"
+                className="ed-mp-play"
+                onClick={startOrToggleAudio}
+                disabled={audioLoading}
+                aria-label={audioPlaying ? 'Pausar' : 'Reproduzir'}
+              >
+                {audioLoading ? <Loader2 size={15} className="animate-spin" /> : audioPlaying ? <Pause size={15} /> : <Play size={15} />}
+              </button>
+              <div className="ed-mp-center">
+                {audioErr ? (
+                  <div className="ed-mp-status ed-mp-err">
+                    <span>{audioErr}</span>
+                    <button type="button" className="ed-mp-retry" onClick={retryAudio}>Tentar de novo</button>
+                  </div>
+                ) : audioLoading ? (
+                  <div className="ed-mp-status">Preparando narração completa…</div>
+                ) : (
+                  <input
+                    type="range"
+                    className="ed-mp-range"
+                    min={0}
+                    max={duration > 0 ? duration : 100}
+                    step={0.5}
+                    value={Math.min(curTime, duration > 0 ? duration : 100)}
+                    onChange={(e) => seekAudio(Number(e.target.value))}
+                    aria-label="Posição do áudio"
+                  />
+                )}
+                <div className="ed-mp-times ed-mono">
+                  <span>{fmtTime(curTime)}</span>
+                  <span>{duration > 0 ? fmtTime(duration) : '--:--'}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ed-mp-rate ed-mono"
+                onClick={cycleRate}
+                title="Velocidade da leitura"
+                aria-label={`Velocidade ${RATES[rateIdx]}x`}
+              >
+                {RATES[rateIdx]}x
+              </button>
+              <button
+                type="button"
+                className="ed-mp-close"
+                onClick={() => { stopAudio(); setPlayerOpen(false); }}
+                aria-label="Fechar reprodutor"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
           <div className="ed-reader-body" ref={bodyRef} onScroll={handleScroll}>
             {!valid || poemQ.isError ? (
               <Notice role="alert" title="Texto não encontrado" action={<div className="flex gap-3 justify-center flex-wrap">{valid && <button type="button" className={`${pillBtn} border border-input`} onClick={() => poemQ.refetch()} data-testid="button-retry">Tentar de novo</button>}<Link href="/" className={`${pillBtn} bg-primary text-primary-foreground`}>Ver os textos</Link></div>}>Este endereço não leva a nenhum texto, ou ele foi removido.</Notice>
