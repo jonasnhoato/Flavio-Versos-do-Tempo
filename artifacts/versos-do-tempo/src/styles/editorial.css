@@ -352,3 +352,149 @@
   .ed .ed-drag-handle { width: 30px; height: 30px; margin-right: -8px; }
   .ed .ed-poem-top:has(.ed-drag-handle) { gap: 10px; }
 }
+
+
+/* === Modo Sépia (papel de livro — opção de modo claro) === */
+html[data-theme="sepia"] .ed {
+  --ed-bg: #f4ecd8;
+  --ed-surface: #ede2c8;
+  --ed-surface-raised: #e5d7b7;
+  --ed-line: #d2c19c;
+  --ed-ink: #2a2319;
+  --ed-muted: #5c4f3d;
+  --ed-soft: #7a6b56;
+  --ed-accent: #4c6b17;
+  --ed-accent-ink: #f9f6ee;
+}
+html[data-theme="sepia"] .ed .ed-intro p {
+  color: #3c3224;
+}
+html[data-theme="sepia"] .ed .ed-nav .ed-add-nav:hover {
+  background: #3d5712;
+  color: #f9f6ee;
+}
+html[data-theme="sepia"] .ed-reader-modal {
+  background: var(--ed-surface);
+  color: var(--ed-ink);
+  border-color: var(--ed-line);
+}
+
+/* === Scrollbar discreta no modal de leitura === */
+.ed-reader-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ed-line) transparent;
+}
+.ed-reader-body::-webkit-scrollbar {
+  width: 8px;
+}
+.ed-reader-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ed-reader-body::-webkit-scrollbar-thumb {
+  background: var(--ed-line);
+  border-radius: 999px;
+}
+.ed-reader-body::-webkit-scrollbar-thumb:hover {
+  background: var(--ed-soft);
+}
+
+/* === Barra de progresso de leitura no modal === */
+.ed-reader-progress-track {
+  width: 100%;
+  height: 2px;
+  background: var(--ed-line);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.ed-reader-progress-fill {
+  height: 100%;
+  background: var(--ed-accent);
+  transition: width 120ms linear;
+}
+
+/* === Controles no topo e rodapé do modal === */
+.ed-reader-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ed-reader-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ed-line);
+  background: transparent;
+  color: var(--ed-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ed-reader-pill:hover, .ed-reader-pill.is-active {
+  color: var(--ed-accent);
+  border-color: var(--ed-accent);
+}
+.ed-reader-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--ed-line);
+  flex-wrap: wrap;
+}
+.ed-reader-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* === Paginação (15 textos por página) === */
+.ed-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--ed-line);
+  flex-wrap: wrap;
+}
+.ed-page-numbers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ed-page-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ed-line);
+  background: transparent;
+  color: var(--ed-muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ed-page-btn:hover:not(:disabled) {
+  color: var(--ed-accent);
+  border-color: var(--ed-accent);
+}
+.ed-page-btn.is-current {
+  background: var(--ed-accent);
+  color: var(--ed-accent-ink);
+  border-color: var(--ed-accent);
+  font-weight: 700;
+}
+.ed-page-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
