@@ -1,5 +1,10 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
 
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 .ed {
   --ed-bg: #090b0a;
   --ed-surface: #111412;
@@ -10,12 +15,16 @@
   --ed-soft: #69716b;
   --ed-accent: #d1f36a;
   --ed-accent-ink: #15190d;
+  width: 100%;
+  max-width: 100%;
   min-height: 100dvh;
   background: var(--ed-bg);
   color: var(--ed-ink);
   font-family: 'Manrope', sans-serif;
-  overflow: clip;
+  overflow-x: clip;
 }
+
+.ed main, .ed section, .ed article, .ed aside { min-width: 0; max-width: 100%; }
 
 .ed *, .ed *::before, .ed *::after { box-sizing: border-box; }
 .ed button, .ed input, .ed textarea { font: inherit; }
@@ -255,12 +264,13 @@
 .ed .ed-poem-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; max-height: calc(var(--poem-size) * 1.58 * 5); }
 .ed .ed-read-more { display: inline-flex; align-items: center; gap: 8px; margin: 16px 0 0 44px; color: var(--ed-accent); font-size: 12px; min-height: 44px; }
 .ed .ed-poem-open-excerpt:hover .ed-read-more { text-decoration: underline; }
-.ed.ed-reader-modal { position: fixed; z-index: 45; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(820px, calc(100vw - 36px)); max-height: 88dvh; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--ed-surface); border: 1px solid var(--ed-line); border-radius: 24px; padding: 0 32px 24px; box-shadow: 0 24px 100px #0008; }
-.ed .ed-reader-top { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--ed-surface); padding: 16px 0 10px; }
+.ed.ed-reader-modal { position: fixed; z-index: 45; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(820px, calc(100vw - 36px)); max-height: 88dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--ed-surface); border: 1px solid var(--ed-line); border-radius: 24px; padding: 0 32px 24px; box-shadow: 0 24px 100px #0008; }
+.ed .ed-reader-top { flex: 0 0 auto; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--ed-surface); padding: 16px 0 10px; border-bottom: 1px solid var(--ed-line); }
 .ed .ed-reader-top > span { color: var(--ed-accent); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
-  .ed .ed-reader-top button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex: 0 0 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0; line-height: 0; }
-  .ed .ed-reader-top button svg { display: block; flex: none; margin: 0; }
-.ed .ed-reader-body .ed-poem { padding-top: 24px; }
+.ed .ed-reader-top button.ed-icon-button { width: 40px; height: 40px; min-width: 40px; min-height: 40px; flex: 0 0 40px; display: inline-flex; align-items: center; justify-content: center; padding: 0; line-height: 0; }
+.ed .ed-reader-top button.ed-icon-button svg { display: block; flex: none; margin: 0; }
+.ed .ed-reader-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.ed .ed-reader-body .ed-poem { padding-top: 24px; border-top: 0; }
 .ed .ed-reader-back { min-height: 44px; display: flex; align-items: center; gap: 9px; border: 0; background: transparent; color: var(--ed-accent); font-size: 13px; cursor: pointer; }
 .ed .ed-static-page { width: min(100% - 64px, 780px); margin: 0 auto; padding: 55px 0 85px; }
 .ed .ed-footer-link { color: var(--ed-accent); text-decoration: none; min-height: 44px; display: flex; align-items: center; }
@@ -521,4 +531,191 @@ html[data-theme="sepia"] .ed.ed-reader-modal {
 .ed-page-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+/* === Responsividade mobile em pé (portrait <= 900px / <= 760px / <= 480px) === */
+@media (max-width: 900px) {
+  .ed .ed-hero {
+    grid-template-columns: 1fr;
+    gap: 32px;
+    padding: 52px 0 40px;
+  }
+  .ed .ed-main {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 32px 0 72px;
+  }
+  .ed .ed-archive { display: none; }
+  .ed .ed-archive-wrap { position: static; align-self: stretch; }
+  .ed .ed-mobile-archive { display: block; }
+}
+
+@media (max-width: 760px) {
+  .ed .ed-topbar,
+  .ed .ed-hero,
+  .ed .ed-disclaimer,
+  .ed .ed-main,
+  .ed .ed-footer,
+  .ed .ed-preview-notice,
+  .ed .ed-static-page {
+    width: calc(100% - 28px);
+    max-width: 600px;
+  }
+  .ed .ed-topbar {
+    min-height: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 12px 0 10px;
+    gap: 10px 8px;
+  }
+  .ed .ed-brand {
+    min-width: 0;
+    gap: 10px;
+  }
+  .ed .ed-brand > span {
+    min-width: 0;
+  }
+  .ed .ed-mark {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+  }
+  .ed .ed-brand-name {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ed .ed-brand-title {
+    font-size: 12px;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ed .ed-font-controls {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .ed .ed-font-controls button {
+    min-width: 36px;
+    width: 36px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .ed .ed-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+  .ed .ed-nav a,
+  .ed .ed-nav button {
+    padding: 6px 0;
+  }
+  .ed .ed-hero {
+    padding: 36px 0 32px;
+    display: block;
+  }
+  .ed .ed-hero h1 {
+    font-size: clamp(40px, 12vw, 72px);
+    line-height: 0.96;
+    letter-spacing: -0.06em;
+    margin: 18px 0 14px;
+    max-width: 100%;
+    overflow-wrap: break-word;
+  }
+  .ed .ed-hero-caption {
+    font-size: 11px;
+    line-height: 1.5;
+    overflow-wrap: break-word;
+  }
+  .ed .ed-intro {
+    margin-top: 28px;
+    padding-left: 16px;
+  }
+  .ed .ed-poem-top {
+    gap: 10px;
+  }
+  .ed .ed-poem-index {
+    min-width: 22px;
+    padding-top: 4px;
+  }
+  .ed .ed-poem h3 {
+    font-size: clamp(20px, 5.8vw, 26px);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .ed .ed-poem-text {
+    margin-left: 0;
+    line-height: 1.62;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .ed .ed-poem-actions {
+    margin-left: 0;
+  }
+  .ed .ed-read-more {
+    margin-left: 0;
+  }
+  .ed .ed-pagination {
+    justify-content: center;
+    gap: 8px;
+  }
+  .ed.ed-reader-modal {
+    width: calc(100vw - 16px);
+    max-width: 100vw;
+    max-height: 92dvh;
+    padding: 0 16px 14px;
+    border-radius: 16px;
+  }
+  .ed .ed-reader-top {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 0 8px;
+  }
+  .ed .ed-reader-top button.ed-icon-button {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    flex: 0 0 36px;
+  }
+  .ed .ed-reader-footer {
+    padding: 10px 0 0;
+    gap: 8px;
+  }
+  .ed .ed-detail-title {
+    font-size: clamp(24px, 7vw, 34px);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+@media (max-width: 420px) {
+  .ed .ed-mark {
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+  }
+  .ed .ed-brand-name {
+    font-size: 14px;
+  }
+  .ed .ed-brand-title {
+    font-size: 11px;
+  }
+  .ed .ed-font-controls button {
+    min-width: 32px;
+    width: 32px;
+    min-height: 32px;
+    height: 32px;
+  }
 }
