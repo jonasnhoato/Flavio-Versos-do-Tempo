@@ -12,7 +12,7 @@ import { ArchiveSidebar, type ArchiveSel } from '@/components/archive-sidebar';
 import { Notice, PoemSkeleton, pillBtn } from '@/components/states';
 import { usePoemActions } from '@/hooks/use-poem-actions';
 import { useMeta } from '@/hooks/use-meta';
-import { buildArchive, dateKey, errMsg, norm, MONTHS } from '@/lib/poems';
+import { archiveFromPoems, buildArchive, dateKey, errMsg, MONTHS, norm, readCachedPoems, writeCachedPoems } from '@/lib/poems';
 
 const PAGE_SIZE = 15;
 
@@ -96,7 +96,21 @@ export default function Blog() {
   useMeta('Flavio Nhoato — Versos do Tempo | Textos', 'Blog de textos de Flavio Nhoato: textos para ler com calma, compartilhar e guardar.', !location.startsWith('/poema/'));
   const search = useSearch();
   const { isSignedIn } = useAuth();
-  const list = useListPoems({ query: { queryKey: getListPoemsQueryKey(), refetchInterval: isSignedIn ? false : 60000 } });
+  const cachedPoems = useMemo(() => readCachedPoems(), []);
+  const list = useListPoems({
+    query: {
+      queryKey: getListPoemsQueryKey(),
+      initialData: cachedPoems,
+      initialDataUpdatedAt: 0,
+      refetchInterval: isSignedIn ? false : 300_000,
+    },
+  });
+  const [slowLoad, setSlowLoad] = useState(false);
+  useEffect(() => {
+    if (!list.isLoading) { setSlowLoad(false); return; }
+    const t = window.setTimeout(() => setSlowLoad(true), 4000);
+    return () => window.clearTimeout(t);
+  }, [list.isLoading]);
   const info = useAuthorAccess();
   const act = usePoemActions();
   const canEdit = !!info.data?.canEdit;
@@ -121,8 +135,13 @@ export default function Blog() {
   }, [search, canEdit, setLocation]);
 
   useEffect(() => {
-    if (list.data) { const s = [...list.data].sort((a, b) => a.position - b.position); setOrder(s); orderRef.current = s; }
-  }, [list.data]);
+    if (list.data) {
+      const s = [...list.data].sort((a, b) => a.position - b.position);
+      setOrder(s);
+      orderRef.current = s;
+      if (list.dataUpdatedAt > 0) writeCachedPoems(s);
+    }
+  }, [list.data, list.dataUpdatedAt]);
 
   const filtering = q.trim() !== '' || !!sel.year;
   const shown = useMemo(() => {
@@ -149,7 +168,10 @@ export default function Blog() {
     return shown.slice(start, start + PAGE_SIZE);
   }, [shown, safePage]);
 
-  const tree = useMemo(() => buildArchive(info.data?.archive ?? []), [info.data]);
+  const tree = useMemo(
+    () => buildArchive(info.data?.archive ?? archiveFromPoems(order)),
+    [info.data, order],
+  );
   const canDrag = canEdit && reorderMode && !filtering && order.length > 1;
 
   const commit = () => {
@@ -190,7 +212,7 @@ export default function Blog() {
         <aside className="ed-archive-wrap" id="arquivo">
           <div className="ed-archive"><ArchiveSidebar tree={tree} sel={sel} onSelect={setSel} /></div>
           <details className="ed-mobile-archive" open={!!sel.year || undefined}>
-            <summary><span><CalendarDays size={14} aria-hidden="true" />Arquivo de datas{sel.year ? ' · filtro ativo' : ''}</span><span className="ed-count">{info.data?.total ?? '…'} textos</span></summary>
+            <summary><span><CalendarDays size={14} aria-hidden="true" />Arquivo de datas{sel.year ? ' · filtro ativo' : ''}</span><span className="ed-count">{info.data?.total ?? (order.length || '…')} textos</span></summary>
             <ArchiveSidebar tree={tree} sel={sel} onSelect={setSel} />
           </details>
         </aside>
@@ -201,7 +223,7 @@ export default function Blog() {
               <h2 id="ed-feed-title">As ideias</h2>
               <p className="ed-feed-count">
                 {list.isLoading
-                  ? 'Abrindo o caderno…'
+                  ? (slowLoad ? 'Acordando o servidor, aguarde um instante…' : 'Abrindo o caderno…')
                   : `${shown.length} ${shown.length === 1 ? 'texto' : 'textos'} nesta seleção${!canDrag && totalPages > 1 ? ` · página ${safePage} de ${totalPages}` : ''}`}
               </p>
             </div>
@@ -237,7 +259,7 @@ export default function Blog() {
           {canEdit && filtering && order.length > 1 && <p className="ed-tip">A ordem só pode ser mudada sem busca ou filtro de data.</p>}
           {reorderErr && <p role="alert" className="mb-4 text-destructive text-sm" data-testid="text-reorder-error">{reorderErr}</p>}
 
-          {list.isLoading ? <PoemSkeleton /> : list.isError ? (
+          {list.isLoading && order.length === 0 ? <PoemSkeleton /> : list.isError && order.length === 0 ? (
             <Notice role="alert" title="Não foi possível abrir os textos" action={<button type="button" className={`${pillBtn} bg-primary text-primary-foreground`} onClick={() => list.refetch()} data-testid="button-retry">Tentar de novo</button>}>{errMsg(list.error)}</Notice>
           ) : order.length === 0 ? (
             <Notice title="O caderno ainda está em branco" action={canEdit ? <button type="button" onClick={openNew} className={`${pillBtn} bg-primary text-primary-foreground`}><Plus size={22} />Adicionar o primeiro texto</button> : undefined}>Quando houver textos, eles aparecerão aqui.</Notice>

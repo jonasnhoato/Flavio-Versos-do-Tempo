@@ -24,7 +24,7 @@ import { ConfirmDelete, PoemFormDialog } from '@/components/poem-dialogs';
 import { Notice, PoemSkeleton, pillBtn } from '@/components/states';
 import { usePoemActions } from '@/hooks/use-poem-actions';
 import { useMeta } from '@/hooks/use-meta';
-import { errMsg } from '@/lib/poems';
+import { errMsg, readCachedPoems } from '@/lib/poems';
 import { usePoemView } from '@/hooks/use-poem-view';
 import { useFontSize } from '@/hooks/use-font-size';
 import { useReadingTheme } from '@/hooks/use-reading-theme';
@@ -47,8 +47,20 @@ export default function PoemPage({ poemId }: { poemId: string }) {
   const id = Number(poemId);
   const valid = Number.isInteger(id) && id > 0;
   const [, setLoc] = useLocation();
-  const poemQ = useGetPoem(id, { query: { enabled: valid, queryKey: getGetPoemQueryKey(id), retry: false, refetchInterval: 60000 } });
   const listQ = useListPoems({ query: { queryKey: getListPoemsQueryKey(), staleTime: 60000 } });
+  const seedPoem = useMemo(
+    () => (valid ? (listQ.data ?? readCachedPoems())?.find((p) => p.id === id) : undefined),
+    [listQ.data, id, valid],
+  );
+  const poemQ = useGetPoem(id, {
+    query: {
+      enabled: valid,
+      queryKey: getGetPoemQueryKey(id),
+      initialData: seedPoem,
+      initialDataUpdatedAt: 0,
+      refetchInterval: 300_000,
+    },
+  });
   const info = useAuthorAccess();
   const { isSignedIn } = useAuth();
   const f = useFontSize();
@@ -336,8 +348,30 @@ export default function PoemPage({ poemId }: { poemId: string }) {
           )}
 
           <div className="ed-reader-body" ref={bodyRef} onScroll={handleScroll}>
-            {!valid || poemQ.isError ? (
-              <Notice role="alert" title="Texto não encontrado" action={<div className="flex gap-3 justify-center flex-wrap">{valid && <button type="button" className={`${pillBtn} border border-input`} onClick={() => poemQ.refetch()} data-testid="button-retry">Tentar de novo</button>}<Link href="/" className={`${pillBtn} bg-primary text-primary-foreground`}>Ver os textos</Link></div>}>Este endereço não leva a nenhum texto, ou ele foi removido.</Notice>
+            {!valid || (poemQ.isError && !poem) ? (
+              (() => {
+                const errStatus =
+                  poemQ.error && typeof poemQ.error === 'object' && 'status' in poemQ.error
+                    ? (poemQ.error as { status?: number }).status
+                    : undefined;
+                const isNotFound = !valid || errStatus === 404;
+                return (
+                  <Notice
+                    role="alert"
+                    title={isNotFound ? 'Texto não encontrado' : 'Não foi possível abrir o texto agora'}
+                    action={
+                      <div className="flex gap-3 justify-center flex-wrap">
+                        {valid && <button type="button" className={`${pillBtn} border border-input`} onClick={() => poemQ.refetch()} data-testid="button-retry">Tentar de novo</button>}
+                        <Link href="/" className={`${pillBtn} bg-primary text-primary-foreground`}>Ver os textos</Link>
+                      </div>
+                    }
+                  >
+                    {isNotFound
+                      ? 'Este endereço não leva a nenhum texto, ou ele foi removido.'
+                      : 'O servidor pode estar acordando. Toque em "Tentar de novo" em alguns segundos.'}
+                  </Notice>
+                );
+              })()
             ) : poemQ.isLoading || !poem ? <PoemSkeleton /> : (
               <div className="rise">
                 <PoemCard poem={poem} full canEdit={!!info.data?.canEdit} onEdit={() => { setErr(''); setEdit(true); }} onDelete={() => { setErr(''); setDel(true); }} />
