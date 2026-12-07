@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Router, type IRouter, type RequestHandler } from "express";
 import { asc, eq, sql } from "drizzle-orm";
-import { db, poemsTable, poemViewsTable, type PoemRecord } from "@workspace/db";
+import { db, poemsTable, poemViewsTable, withDbRetry, type PoemRecord } from "@workspace/db";
 import { getAuth } from "@clerk/express";
 import { isAuthor } from "../lib/author-access";
 import {
@@ -133,7 +133,34 @@ async function getCachedPoemAudio(poem: PoemRecord): Promise<Buffer> {
   return task;
 }
 const serialized = (poem: PoemRecord) => ({ ...poem, createdAt: poem.createdAt.toISOString() });
-const ordered = () => db.select().from(poemsTable).orderBy(asc(poemsTable.position), asc(poemsTable.id));
+const POEMS_CACHE_TTL_MS = 2 * 60_000;
+const USE_POEMS_CACHE = process.env.NODE_ENV === "production";
+let poemsCache: { data: PoemRecord[]; expiresAt: number } | null = null;
+let poemsInFlight: Promise<PoemRecord[]> | null = null;
+
+function invalidatePoemsCache() {
+  poemsCache = null;
+}
+
+const ordered = async (): Promise<PoemRecord[]> => {
+  if (USE_POEMS_CACHE && poemsCache && Date.now() < poemsCache.expiresAt) {
+    return poemsCache.data;
+  }
+  if (USE_POEMS_CACHE && poemsInFlight) return poemsInFlight;
+  const task = withDbRetry(() =>
+    db.select().from(poemsTable).orderBy(asc(poemsTable.position), asc(poemsTable.id)),
+  ).then((rows) => {
+    if (USE_POEMS_CACHE) {
+      poemsCache = { data: rows, expiresAt: Date.now() + POEMS_CACHE_TTL_MS };
+    }
+    return rows;
+  });
+  if (!USE_POEMS_CACHE) return task;
+  poemsInFlight = task.finally(() => {
+    poemsInFlight = null;
+  });
+  return poemsInFlight;
+};
 const requireEditor: RequestHandler = async (req, res, next) => {
   if (!getAuth(req).userId) {
     res.status(401).json({ error: "Entre na conta do autor para alterar poemas." });
@@ -204,6 +231,7 @@ router.post("/poems", requireEditor, async (req, res): Promise<void> => {
     }).returning();
     return created;
   });
+  invalidatePoemsCache();
   res.status(201).json(CreatePoemResponse.parse(serialized(poem)));
 });
 router.put("/poems/reorder", requireEditor, async (req, res): Promise<void> => {
@@ -221,6 +249,7 @@ router.put("/poems/reorder", requireEditor, async (req, res): Promise<void> => {
     return tx.select().from(poemsTable).orderBy(asc(poemsTable.position));
   });
   if (!result) { res.status(409).json({ error: "A lista mudou. Atualize a página e tente novamente." }); return; }
+  invalidatePoemsCache();
   res.json(ReorderPoemsResponse.parse(result.map(serialized)));
 });
 router.get("/poems/:id/audio", async (req, res): Promise<void> => {
@@ -262,7 +291,16 @@ router.get("/poems/:id/audio", async (req, res): Promise<void> => {
 router.get("/poems/:id", async (req, res): Promise<void> => {
   const params = GetPoemParams.safeParse(req.params);
   if (!params.success) { res.status(400).json({ error: "Identificador inválido." }); return; }
-  const [poem] = await db.select().from(poemsTable).where(eq(poemsTable.id, params.data.id));
+  if (USE_POEMS_CACHE && poemsCache && Date.now() < poemsCache.expiresAt) {
+    const cached = poemsCache.data.find((p) => p.id === params.data.id);
+    if (cached) {
+      res.json(GetPoemResponse.parse(serialized(cached)));
+      return;
+    }
+  }
+  const [poem] = await withDbRetry(() =>
+    db.select().from(poemsTable).where(eq(poemsTable.id, params.data.id)),
+  );
   if (!poem) { res.status(404).json({ error: "Poema não encontrado." }); return; }
   res.json(GetPoemResponse.parse(serialized(poem)));
 });
@@ -310,6 +348,12 @@ router.post("/poems/:id/views", async (req, res): Promise<void> => {
     return updated;
   });
   if (!result) { res.status(404).json({ error: "Poema não encontrado." }); return; }
+  if (poemsCache) {
+    poemsCache = {
+      ...poemsCache,
+      data: poemsCache.data.map((p) => (p.id === params.data.id ? { ...p, viewCount: result.viewCount } : p)),
+    };
+  }
   res.json(RecordPoemViewResponse.parse(result));
 });
 router.patch("/poems/:id", requireEditor, async (req, res): Promise<void> => {
@@ -322,6 +366,7 @@ router.patch("/poems/:id", requireEditor, async (req, res): Promise<void> => {
     title: parsed.data.title.trim(), content: parsed.data.content.trim(), isExample: false,
   }).where(eq(poemsTable.id, params.data.id)).returning();
   if (!poem) { res.status(404).json({ error: "Poema não encontrado." }); return; }
+  invalidatePoemsCache();
   res.json(UpdatePoemResponse.parse(serialized(poem)));
 });
 router.delete("/poems/:id", requireEditor, async (req, res): Promise<void> => {
@@ -332,6 +377,7 @@ router.delete("/poems/:id", requireEditor, async (req, res): Promise<void> => {
     return tx.delete(poemsTable).where(eq(poemsTable.id, params.data.id)).returning();
   });
   if (!deleted.length) { res.status(404).json({ error: "Poema não encontrado." }); return; }
+  invalidatePoemsCache();
   res.sendStatus(204);
 });
 export default router;
