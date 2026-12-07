@@ -45,6 +45,41 @@ export function errMsg(e: unknown): string {
   return 'Algo não saiu como esperado. Tente de novo.';
 }
 
+const POEMS_CACHE_KEY = 'versos_do_tempo_poems_v1';
+
+export function readCachedPoems(): Poem[] | undefined {
+  try {
+    const raw = window.localStorage.getItem(POEMS_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0]?.id === 'number') {
+      return parsed as Poem[];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return undefined;
+}
+
+export function writeCachedPoems(poems: Poem[]): void {
+  try {
+    window.localStorage.setItem(POEMS_CACHE_KEY, JSON.stringify(poems));
+  } catch {
+    // ignore quota/private-mode errors
+  }
+}
+
+export function archiveFromPoems(poems: Poem[]): BlogInfo['archive'] {
+  const dates = new Map<string, number>();
+  for (const p of poems) {
+    const d = dateKey(p.createdAt);
+    dates.set(d, (dates.get(d) ?? 0) + 1);
+  }
+  return [...dates]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([date, count]) => ({ date, count }));
+}
+
 export async function makePoemImage(poem: Poem): Promise<Blob> {
   const W = 1080, pad = 90, lh = 52;
   const c = document.createElement('canvas');
