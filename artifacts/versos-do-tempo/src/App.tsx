@@ -20,7 +20,33 @@ import {
   Router as WouterRouter,
 } from 'wouter';
 
-const queryClient = new QueryClient();
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409, 415, 422]);
+
+function getErrorStatus(error: unknown): number | undefined {
+  if (error && typeof error === 'object' && 'status' in error && typeof (error as { status: unknown }).status === 'number') {
+    return (error as { status: number }).status;
+  }
+  return undefined;
+}
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      retry(failureCount, error) {
+        const status = getErrorStatus(error);
+        if (status !== undefined && NON_RETRYABLE_STATUSES.has(status)) {
+          return false;
+        }
+        return failureCount < 6;
+      },
+      retryDelay(attemptIndex) {
+        return Math.min(2000 * (attemptIndex + 1), 10_000);
+      },
+    },
+  },
+});
 
 function BlogHome() {
   const { isLoaded, isSignedIn } = useAuth();
